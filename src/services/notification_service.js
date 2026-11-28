@@ -9,29 +9,51 @@ const sendNotification = async ({
   orderId = null,
   imageUrl = null,
   promoCode = null,
+  notificationId = null,
 }) => {
-  // 1. Generate notification document reference
+  // 1. Use fixed ID if provided, otherwise generate a new ID
   const notificationRef = db
     .collection("users")
     .doc(userId)
     .collection("notifications")
-    .doc();
+    .doc(notificationId || undefined);
 
-  // 2. Save in-app notification
-  await notificationRef.set({
-    id: notificationRef.id,
-    title,
-    body,
-    type,
-    orderId,
-    imageUrl,
-    promoCode,
-    isRead: false,
-    timestamp: new Date(),
-    pushStatus: "pending",
+  // 2. Create notification only if it does not already exist
+  const wasCreated = await db.runTransaction(async (transaction) => {
+    const notificationDoc = await transaction.get(notificationRef);
+
+    if (notificationDoc.exists) {
+      return false;
+    }
+
+    transaction.create(notificationRef, {
+      id: notificationRef.id,
+      title,
+      body,
+      type,
+      orderId,
+      imageUrl,
+      promoCode,
+      isRead: false,
+      timestamp: new Date(),
+      pushStatus: "pending",
+    });
+
+    return true;
   });
 
-  // 3. Get user's FCM tokens
+  // 3. Stop if this notification was already created
+  if (!wasCreated) {
+    console.log("Duplicate notification skipped:", notificationRef.id);
+
+    return {
+      success: true,
+      duplicate: true,
+      notificationId: notificationRef.id,
+    };
+  }
+
+  // 4. Get user's FCM tokens
   const tokensSnapshot = await db
     .collection("users")
     .doc(userId)
@@ -68,7 +90,7 @@ const sendNotification = async ({
     };
   }
 
-  // 4. Send push notification
+  // 5. Send push notification
   const response = await messaging.sendEachForMulticast({
     tokens,
     notification: {
@@ -89,7 +111,7 @@ const sendNotification = async ({
     },
   });
 
-  // 5. Remove invalid tokens
+  // 6. Remove invalid tokens
   const invalidTokenErrors = [
     "messaging/invalid-registration-token",
     "messaging/registration-token-not-registered",
@@ -108,7 +130,7 @@ const sendNotification = async ({
 
   await Promise.all(deleteTasks);
 
-  // 6. Update push delivery status
+  // 7. Update push delivery status
   await notificationRef.update({
     pushStatus: response.successCount > 0 ? "sent" : "failed",
     pushSuccessCount: response.successCount,

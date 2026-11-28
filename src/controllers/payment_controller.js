@@ -99,13 +99,13 @@ const createPaymentOrder = async (req, res) => {
   }
 };
 
-
 // ==========================================
 // 2. VERIFY PAYMENT
 // ==========================================
 
 const verifyPayment = async (req, res) => {
   console.log("========== VERIFY PAYMENT API HIT ==========");
+
   try {
     const {
       razorpay_order_id,
@@ -177,38 +177,46 @@ const verifyPayment = async (req, res) => {
       });
     }
 
-    
-
-   // Update Firestore payment record
-await updatePaymentRecord(razorpay_order_id, {
-  paymentId: razorpay_payment_id,
-  paymentStatus: "paid",
-  verifiedBy: "checkout",
-});
-
-
-
-// Send notification after successful payment
-console.log("PAYMENT STATUS BEFORE NOTIFICATION:", record.paymentStatus);
-if (record.paymentStatus !== "paid") {
-  try {
-     console.log("SENDING PAYMENT NOTIFICATION...");
-    const result =await sendNotification({
-      userId: userId,
-      title: "Payment Successful!",
-      body: "Your payment was successful. Your order has been confirmed.",
-      type: "order",
-      orderId: record.appOrderId,
+    // Update Firestore payment record
+    await updatePaymentRecord(razorpay_order_id, {
+      paymentId: razorpay_payment_id,
+      paymentStatus: "paid",
+      verifiedBy: "checkout",
     });
 
-    console.log("NOTIFICATION RESULT:", result);;
-  } catch (notificationError) {
-    console.error(
-      "Payment notification error:",
-      notificationError
-    );
-  }
-}
+    // ==========================================
+    // SEND DUPLICATE-PROOF NOTIFICATION
+    // ==========================================
+
+    try {
+      console.log("SENDING PAYMENT NOTIFICATION...");
+
+      const notificationResult = await sendNotification({
+        userId: userId,
+        title: "Payment Successful!",
+        body: "Your payment was successful. Your order has been confirmed.",
+        type: "order",
+        orderId: record.appOrderId,
+
+        // Same payment order always gets the same notification ID
+        notificationId: `payment_${razorpay_order_id}`,
+      });
+
+      console.log(
+        "PAYMENT NOTIFICATION RESULT:",
+        notificationResult
+      );
+    } catch (notificationError) {
+      // Notification failure should not fail payment verification
+      console.error(
+        "Payment notification error:",
+        notificationError
+      );
+    }
+
+    // ==========================================
+    // SUCCESS RESPONSE
+    // ==========================================
 
     return res.status(200).json({
       success: true,
@@ -230,19 +238,19 @@ if (record.paymentStatus !== "paid") {
   }
 };
 
-
 // ==========================================
 // 3. RAZORPAY WEBHOOK
 // ==========================================
 
 const handleWebhook = async (req, res) => {
-    console.log("========== RAZORPAY WEBHOOK HIT ==========");
+  console.log("========== RAZORPAY WEBHOOK HIT ==========");
+
   try {
-    // Read Razorpay headers
+    // 1. Read Razorpay headers
     const signature = req.headers["x-razorpay-signature"];
     const eventId = req.headers["x-razorpay-event-id"];
 
-    // Validate webhook request
+    // 2. Validate webhook request
     if (
       !signature ||
       !eventId ||
@@ -251,7 +259,7 @@ const handleWebhook = async (req, res) => {
       return res.status(400).send("Invalid webhook request");
     }
 
-    // Verify webhook signature using raw request body
+    // 3. Verify webhook signature
     const isValid = verifyWebhookSignature(
       req.body,
       signature
@@ -261,10 +269,10 @@ const handleWebhook = async (req, res) => {
       return res.status(400).send("Invalid webhook signature");
     }
 
-    // Parse webhook payload
+    // 4. Parse webhook payload
     const event = JSON.parse(req.body.toString("utf8"));
 
-    // We process payment-level events
+    // Process only payment-level events
     if (
       event.event !== "payment.captured" &&
       event.event !== "payment.failed"
@@ -287,7 +295,7 @@ const handleWebhook = async (req, res) => {
       return res.status(400).send("Razorpay order ID missing");
     }
 
-    // Get payment record from Firestore
+    // 5. Get payment record
     const record = await getPaymentRecord(razorpayOrderId);
 
     if (!record) {
@@ -296,11 +304,10 @@ const handleWebhook = async (req, res) => {
         razorpayOrderId
       );
 
-      // Return 500 so Razorpay can retry
       return res.status(500).send("Payment record not found");
     }
 
-    // Validate payment amount, currency and order ID
+    // 6. Validate payment details
     if (
       paymentEntity.amount !== record.amount ||
       paymentEntity.currency !== record.currency ||
@@ -309,11 +316,10 @@ const handleWebhook = async (req, res) => {
       return res.status(400).send("Payment details mismatch");
     }
 
-    // Prepare payment update
+    // 7. Prepare payment update
     let paymentData;
 
     if (event.event === "payment.captured") {
-      // Confirm captured status
       if (paymentEntity.status !== "captured") {
         return res.status(400).send("Payment is not captured");
       }
@@ -332,7 +338,7 @@ const handleWebhook = async (req, res) => {
       };
     }
 
-    // Process event atomically and prevent duplicate processing
+    // 8. Process webhook event
     const result = await processWebhookEvent(
       eventId,
       razorpayOrderId,
@@ -345,17 +351,49 @@ const handleWebhook = async (req, res) => {
       result,
     });
 
+    // ==========================================
+    // 9. SEND PAYMENT SUCCESS NOTIFICATION
+    // ==========================================
+
+    if (event.event === "payment.captured") {
+      try {
+        console.log("SENDING WEBHOOK PAYMENT NOTIFICATION...");
+
+        const notificationResult = await sendNotification({
+          userId: record.userId,
+          title: "Payment Successful!",
+          body: "Your payment was successful. Your order has been confirmed.",
+          type: "order",
+          orderId: record.appOrderId,
+
+          // Same ID as verifyPayment()
+          notificationId: `payment_${razorpayOrderId}`,
+        });
+
+        console.log(
+          "WEBHOOK NOTIFICATION RESULT:",
+          notificationResult
+        );
+      } catch (notificationError) {
+        console.error(
+          "Webhook notification error:",
+          notificationError
+        );
+      }
+    }
+
+    // 10. Webhook response
     return res.status(200).json({
       received: true,
       duplicate: result.duplicate === true,
     });
+
   } catch (error) {
     console.error("Webhook Error:", error);
 
     return res.status(500).send("Webhook processing failed");
   }
 };
-
 
 // ==========================================
 // 4. EXPORT CONTROLLERS
