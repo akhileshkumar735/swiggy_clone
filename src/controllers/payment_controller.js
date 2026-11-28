@@ -14,6 +14,8 @@ const {
   verifyWebhookSignature,
 } = require("../utils/payment_utils");
 
+const { sendNotification } = require("../services/notification_service");
+
 // ==========================================
 // 1. CREATE PAYMENT ORDER
 // ==========================================
@@ -103,6 +105,7 @@ const createPaymentOrder = async (req, res) => {
 // ==========================================
 
 const verifyPayment = async (req, res) => {
+  console.log("========== VERIFY PAYMENT API HIT ==========");
   try {
     const {
       razorpay_order_id,
@@ -174,12 +177,36 @@ const verifyPayment = async (req, res) => {
       });
     }
 
-    // Update Firestore payment record
-    await updatePaymentRecord(razorpay_order_id, {
-      paymentId: razorpay_payment_id,
-      paymentStatus: "paid",
-      verifiedBy: "checkout",
+    
+
+   // Update Firestore payment record
+await updatePaymentRecord(razorpay_order_id, {
+  paymentId: razorpay_payment_id,
+  paymentStatus: "paid",
+  verifiedBy: "checkout",
+});
+
+
+
+// Send notification after successful payment
+if (record.paymentStatus == "paid") {
+  try {
+    await sendNotification({
+      userId: userId,
+      title: "Payment Successful!",
+      body: "Your payment was successful. Your order has been confirmed.",
+      type: "order",
+      orderId: record.appOrderId,
     });
+
+    console.log("Payment notification sent successfully.");
+  } catch (notificationError) {
+    console.error(
+      "Payment notification error:",
+      notificationError
+    );
+  }
+}
 
     return res.status(200).json({
       success: true,
@@ -207,6 +234,7 @@ const verifyPayment = async (req, res) => {
 // ==========================================
 
 const handleWebhook = async (req, res) => {
+    console.log("========== RAZORPAY WEBHOOK HIT ==========");
   try {
     // Read Razorpay headers
     const signature = req.headers["x-razorpay-signature"];

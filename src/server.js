@@ -4,6 +4,7 @@ const cors = require("cors");
 require("dotenv").config();
 
 const paymentRoutes = require("../src/routes/payment_routes");
+const notificationRoutes = require("../src/routes/notification_routes");
 
 const app = express();
 
@@ -35,6 +36,7 @@ app.get("/health", (req, res) => {
 });
 
 app.use("/api/payment", paymentRoutes);
+app.use("/api/notifications", notificationRoutes);
 
 const PORT = process.env.PORT || 5000;
 
