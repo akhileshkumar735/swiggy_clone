@@ -189,9 +189,11 @@ await updatePaymentRecord(razorpay_order_id, {
 
 
 // Send notification after successful payment
-if (record.paymentStatus == "paid") {
+console.log("PAYMENT STATUS BEFORE NOTIFICATION:", record.paymentStatus);
+if (record.paymentStatus !== "paid") {
   try {
-    await sendNotification({
+     console.log("SENDING PAYMENT NOTIFICATION...");
+    const result =await sendNotification({
       userId: userId,
       title: "Payment Successful!",
       body: "Your payment was successful. Your order has been confirmed.",
@@ -199,7 +201,7 @@ if (record.paymentStatus == "paid") {
       orderId: record.appOrderId,
     });
 
-    console.log("Payment notification sent successfully.");
+    console.log("NOTIFICATION RESULT:", result);;
   } catch (notificationError) {
     console.error(
       "Payment notification error:",

@@ -23,10 +23,6 @@ router.post(
 // Verify payment
 router.post(
   "/verify",
-  (req, res, next) => {
-    console.log("VERIFY ROUTE HIT");
-    next();
-  },
   verifyFirebaseToken,
   verifyPayment
 );
