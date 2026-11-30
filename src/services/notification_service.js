@@ -12,11 +12,14 @@ const sendNotification = async ({
   notificationId = null,
 }) => {
   // 1. Use fixed ID if provided, otherwise generate a new ID
-  const notificationRef = db
-    .collection("users")
-    .doc(userId)
-    .collection("notifications")
-    .doc(notificationId || undefined);
+ const notificationsRef = db
+  .collection("users")
+  .doc(userId)
+  .collection("notifications");
+
+const notificationRef = notificationId
+  ? notificationsRef.doc(notificationId)
+  : notificationsRef.doc();
 
   // 2. Create notification only if it does not already exist
   const wasCreated = await db.runTransaction(async (transaction) => {
